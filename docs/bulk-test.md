@@ -34,32 +34,40 @@ in a loop like the following to continually bulk import data.
 # being imported and the desired number of splits.
 #
 #   accumulo shell -u root -p secret -e 'config -t ci -s table.split.threshold=32M'
-
 for i in $(seq 1 10); do
+   # allocate a bulk directory name
+   BULK_DIR=$(echo "client.tableOperations().allocateBulkDirectory()" | accumulo jshell --feedback concise 2>/dev/null | grep -o -E "be-[0-9a-z]+" )
+   BULK_PATH="/ci-bulk/$BULK_DIR"
    # run map reduce job to generate data for bulk import
-   ./bin/cingest bulk /tmp/bt/$i
+   ./bin/cingest bulk $BULK_PATH
    # ask accumulo to import generated data
-   echo -e "table ci\nimportdirectory /tmp/bt/$i/files true" | accumulo shell -u root -p secret
+   accumulo shell -e "importdirectory -t ci -p $BULK_PATH true"
 done
+
 ./bin/cingest verify
 ```
 
 Another way to use this in test is to generate a lot of data and then bulk import it all at once as follows.
 
 ```bash
-for i in $(seq 1 10); do
-  ./bin/cingest bulk /tmp/bt/$i
+declare -a BULK_PATHS=()
+for i in $(seq 1 3); do
+   BULK_DIR=$(echo "client.tableOperations().allocateBulkDirectory()" | accumulo jshell --feedback concise 2>/dev/null | grep -o -E "be-[0-9a-z]+" )
+   BULK_PATH="/ci-bulk/$BULK_DIR"
+   BULK_PATHS+=($BULK_PATH)
+   ./bin/cingest bulk $BULK_PATH
+   echo "created : $BULK_PATH"
 done
 
 # Optionally, copy data before importing. This can be useful in debugging problems.
-hadoop distcp hdfs://$NAMENODE/tmp/bt hdfs://$NAMENODE/tmp/bt-copy
+#
+#for path in "${BULK_PATHS[@]}"; do
+#  hadoop distcp hdfs://$NAMENODE/$path hdfs://$NAMENODE/ci-copy/$path
+#done
 
-for i in $(seq 1 10); do
-  (
-    echo table ci
-    echo "importdirectory /tmp/bt/$i/files true"
-  ) | accumulo shell -u root -p secret
-  sleep 5
+for path in "${BULK_PATHS[@]}"; do
+  accumulo shell -e "importdirectory -t ci -p $path true"
+  echo "imported : $path"
 done
 
 ./bin/cingest verify

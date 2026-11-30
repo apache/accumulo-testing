@@ -63,18 +63,20 @@ public class FlakyBulkBatchWriter implements BatchWriter {
   private final Path workPath;
   private final long memLimit;
   private final Supplier<SortedSet<Text>> splitSupplier;
+  private final boolean inPlaceBulk;
 
   private long memUsed;
   private boolean closed = false;
 
   public FlakyBulkBatchWriter(AccumuloClient client, String tableName, FileSystem fileSystem,
-      Path workPath, long memLimit, Supplier<SortedSet<Text>> splitSupplier) {
+      Path workPath, long memLimit, Supplier<SortedSet<Text>> splitSupplier, boolean inPlaceBulk) {
     this.client = client;
     this.tableName = tableName;
     this.fileSystem = fileSystem;
     this.workPath = workPath;
     this.memLimit = memLimit;
     this.splitSupplier = splitSupplier;
+    this.inPlaceBulk = inPlaceBulk;
   }
 
   @Override
@@ -103,7 +105,9 @@ public class FlakyBulkBatchWriter implements BatchWriter {
     try {
       var splits = splitSupplier.get();
 
-      Path tmpDir = new Path(workPath, UUID.randomUUID().toString());
+      String bulkDir = inPlaceBulk ? client.tableOperations().allocateBulkDirectory()
+          : UUID.randomUUID().toString();
+      Path tmpDir = new Path(workPath, bulkDir);
       fileSystem.mkdirs(tmpDir);
 
       List<KeyValue> keysValues = new ArrayList<>(mutations.size());
@@ -183,14 +187,16 @@ public class FlakyBulkBatchWriter implements BatchWriter {
 
       long t1 = System.nanoTime();
       client.tableOperations().importDirectory(tmpDir.toString()).to(tableName).plan(loadPlan)
-          .tableTime(true).load();
+          .tableTime(true).useFilesInPlace(inPlaceBulk).load();
       long t2 = System.nanoTime();
 
       log.debug("Bulk imported dir {} destinations:{} mutations:{} memUsed:{} time:{}ms", tmpDir,
           loadPlan.getDestinations().size(), keysValues.size(), memUsed,
           TimeUnit.NANOSECONDS.toMillis(t2 - t1));
 
-      fileSystem.delete(tmpDir, true);
+      if (!inPlaceBulk) {
+        fileSystem.delete(tmpDir, true);
+      }
 
       mutations.clear();
       memUsed = 0;
