@@ -515,7 +515,7 @@ public class ContinuousIngest {
 
   public static byte[] createValue(byte[] ingestInstanceId, long entriesWritten, byte[] prevRow,
       Checksum cksum) {
-    final int numOfSeparators = 4;
+    final int numOfSeparators = zipfianEnabled ? 4 : 3;
     int dataLen =
         ingestInstanceId.length + 16 + (prevRow == null ? 0 : prevRow.length) + numOfSeparators;
     if (cksum != null)
