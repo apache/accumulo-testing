@@ -197,8 +197,10 @@ public class ContinuousIngest {
           var workDir = new Path(bulkWorkDir);
           var filesystem = workDir.getFileSystem(conf);
           var memLimit = Long.parseLong(testProps.getProperty(TestProps.CI_INGEST_BULK_MEM_LIMIT));
+          var inPlaceBulk =
+              Boolean.parseBoolean(testProps.getProperty(TestProps.CI_INGEST_BULK_IN_PACE));
           return tableName -> new FlakyBulkBatchWriter(client, tableName, filesystem, workDir,
-              memLimit, splitSupplier);
+              memLimit, splitSupplier, inPlaceBulk);
         } catch (IOException e) {
           throw new UncheckedIOException(e);
         }
