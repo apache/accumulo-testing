@@ -39,9 +39,11 @@ import org.apache.accumulo.core.clientImpl.ClientContext;
 import org.apache.accumulo.core.clientImpl.thrift.SecurityErrorCode;
 import org.apache.accumulo.core.clientImpl.thrift.TInfo;
 import org.apache.accumulo.core.clientImpl.thrift.ThriftSecurityException;
+import org.apache.accumulo.core.compaction.thrift.CompactionCoordinatorService;
 import org.apache.accumulo.core.compaction.thrift.CompactorService;
 import org.apache.accumulo.core.compaction.thrift.TCompactionState;
 import org.apache.accumulo.core.compaction.thrift.TCompactionStatusUpdate;
+import org.apache.accumulo.core.compaction.thrift.TDequeuedCompactionJob;
 import org.apache.accumulo.core.compaction.thrift.TExternalCompaction;
 import org.apache.accumulo.core.compaction.thrift.TNextCompactionJob;
 import org.apache.accumulo.core.compaction.thrift.UnknownCompactionIdException;
@@ -321,40 +323,41 @@ final class SimulatedCompactor extends AbstractServer implements CompactorServic
   }
 
   private TNextCompactionJob requestJob(String externalId) throws Exception {
-    var coordinator = ExternalCompactionUtil.getCoordinatorClient(clientContext);
+    TDequeuedCompactionJob unreservedJob;
+    CompactionCoordinatorService.Client coordinator = null;
     try {
-      var unreservedJob = coordinator.getCompactionJob(TraceUtil.traceInfo(),
-          clientContext.rpcCreds(), group.canonical());
+      coordinator = ExternalCompactionUtil.getCoordinatorClient(clientContext);
+      unreservedJob = coordinator.getCompactionJob(TraceUtil.traceInfo(), clientContext.rpcCreds(),
+          group.canonical());
+    } finally {
+      ThriftUtil.returnClient(coordinator, clientContext);
+    }
 
-      if (unreservedJob.getJob() == null) {
-        return new TNextCompactionJob(new TExternalCompactionJob(),
-            unreservedJob.getCompactorCount());
+    if (unreservedJob.getJob() == null) {
+      return new TNextCompactionJob(new TExternalCompactionJob(),
+          unreservedJob.getCompactorCount());
+    }
+
+    try {
+      var hosts = getContext().getCoordinatorLocations().sortedUniqueHost();
+      if (hosts.isEmpty()) {
+        throw new TTransportException("There are no coordinators in zookeeper.");
       }
+      int hashedClientAddr =
+          Math.abs(Hashing.sha256().hashString(getAdvertiseAddress().toString(), UTF_8).asInt());
+      // Hashing compactors to coordinators will spread them evenly across coordinators, however
+      // each coordinator will only have connections for #compactors/#coordinators. If compactors
+      // randomly choose a coordinator, then each coordinator would have a lot more connections.
+      // Hashing also sends the same compactor to the same coordinator, which is good because the
+      // coordinator disallows multiple concurrent reservation requests from the same compactor.
+      HostAndPort anyCoordinator = hosts.get(hashedClientAddr % hosts.size());
+      coordinator =
+          ThriftUtil.getClient(ThriftClientTypes.COORDINATOR, anyCoordinator, clientContext);
 
-      try {
-        var hosts = getContext().getCoordinatorLocations().sortedUniqueHost();
-        if (hosts.isEmpty()) {
-          throw new TTransportException("There are no coordinators in zookeeper.");
-        }
-        int hashedClientAddr =
-            Math.abs(Hashing.sha256().hashString(getAdvertiseAddress().toString(), UTF_8).asInt());
-        // Hashing compactors to coordinators will spread them evenly across coordinators, however
-        // each coordinator will only have connections for #compactors/#coordinators. If compactors
-        // randomly choose a coordinator, then each coordinator would have a lot more connections.
-        // Hashing also sends the same compactor to the same coordinator, which is good because the
-        // coordinator disallows multiple concurrent reservation requests from the same compactor.
-        HostAndPort anyCoordinator = hosts.get(hashedClientAddr % hosts.size());
-        coordinator =
-            ThriftUtil.getClient(ThriftClientTypes.COORDINATOR, anyCoordinator, getContext());
-
-        ExternalCompactionId eci = ExternalCompactionId.from(externalId);
-        return coordinator.reserveCompactionJob(TraceUtil.traceInfo(), getContext().rpcCreds(),
-            unreservedJob.getJob(), getAdvertiseAddress().toString(), eci.toString());
-      } catch (Exception e) {
-        throw e;
-      } finally {
-        ThriftUtil.returnClient(coordinator, getContext());
-      }
+      return coordinator.reserveCompactionJob(TraceUtil.traceInfo(), clientContext.rpcCreds(),
+          unreservedJob.getJob(), getAdvertiseAddress().toString(), externalId);
+    } catch (Exception e) {
+      throw e;
     } finally {
       ThriftUtil.returnClient(coordinator, clientContext);
     }
