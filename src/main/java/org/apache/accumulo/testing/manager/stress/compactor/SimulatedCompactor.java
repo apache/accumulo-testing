@@ -18,6 +18,7 @@
  */
 package org.apache.accumulo.testing.manager.stress.compactor;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
 
 import java.util.List;
@@ -59,6 +60,7 @@ import org.apache.accumulo.core.lock.ServiceLockSupport;
 import org.apache.accumulo.core.metadata.schema.ExternalCompactionId;
 import org.apache.accumulo.core.metrics.MetricsInfo;
 import org.apache.accumulo.core.rpc.ThriftUtil;
+import org.apache.accumulo.core.rpc.clients.ThriftClientTypes;
 import org.apache.accumulo.core.securityImpl.thrift.TCredentials;
 import org.apache.accumulo.core.tabletserver.thrift.ActiveCompaction;
 import org.apache.accumulo.core.tabletserver.thrift.TCompactionStats;
@@ -72,10 +74,12 @@ import org.apache.accumulo.server.rpc.ServerAddress;
 import org.apache.accumulo.server.rpc.TServerUtils;
 import org.apache.accumulo.server.rpc.ThriftProcessorTypes;
 import org.apache.thrift.TException;
+import org.apache.thrift.transport.TTransportException;
 import org.apache.zookeeper.KeeperException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.google.common.hash.Hashing;
 import com.google.common.net.HostAndPort;
 
 /** A registered Compactor identity which polls the Manager without doing file compaction. */
@@ -319,8 +323,38 @@ final class SimulatedCompactor extends AbstractServer implements CompactorServic
   private TNextCompactionJob requestJob(String externalId) throws Exception {
     var coordinator = ExternalCompactionUtil.getCoordinatorClient(clientContext);
     try {
-      return coordinator.getCompactionJob(TraceUtil.traceInfo(), clientContext.rpcCreds(),
-          group.canonical(), advertisedAddress, externalId);
+      var unreservedJob = coordinator.getCompactionJob(TraceUtil.traceInfo(),
+          clientContext.rpcCreds(), group.canonical());
+
+      if (unreservedJob.getJob() == null) {
+        return new TNextCompactionJob(new TExternalCompactionJob(),
+            unreservedJob.getCompactorCount());
+      }
+
+      try {
+        var hosts = getContext().getCoordinatorLocations().sortedUniqueHost();
+        if (hosts.isEmpty()) {
+          throw new TTransportException("There are no coordinators in zookeeper.");
+        }
+        int hashedClientAddr =
+            Math.abs(Hashing.sha256().hashString(getAdvertiseAddress().toString(), UTF_8).asInt());
+        // Hashing compactors to coordinators will spread them evenly across coordinators, however
+        // each coordinator will only have connections for #compactors/#coordinators. If compactors
+        // randomly choose a coordinator, then each coordinator would have a lot more connections.
+        // Hashing also sends the same compactor to the same coordinator, which is good because the
+        // coordinator disallows multiple concurrent reservation requests from the same compactor.
+        HostAndPort anyCoordinator = hosts.get(hashedClientAddr % hosts.size());
+        coordinator =
+            ThriftUtil.getClient(ThriftClientTypes.COORDINATOR, anyCoordinator, getContext());
+
+        ExternalCompactionId eci = ExternalCompactionId.from(externalId);
+        return coordinator.reserveCompactionJob(TraceUtil.traceInfo(), getContext().rpcCreds(),
+            unreservedJob.getJob(), getAdvertiseAddress().toString(), eci.toString());
+      } catch (Exception e) {
+        throw e;
+      } finally {
+        ThriftUtil.returnClient(coordinator, getContext());
+      }
     } finally {
       ThriftUtil.returnClient(coordinator, clientContext);
     }
