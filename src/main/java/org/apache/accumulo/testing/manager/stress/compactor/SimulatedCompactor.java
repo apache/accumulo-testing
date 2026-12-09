@@ -68,7 +68,6 @@ import org.apache.accumulo.core.tabletserver.thrift.ActiveCompaction;
 import org.apache.accumulo.core.tabletserver.thrift.TCompactionStats;
 import org.apache.accumulo.core.tabletserver.thrift.TExternalCompactionJob;
 import org.apache.accumulo.core.trace.TraceUtil;
-import org.apache.accumulo.core.util.compaction.ExternalCompactionUtil;
 import org.apache.accumulo.server.AbstractServer;
 import org.apache.accumulo.server.ServerContext;
 import org.apache.accumulo.server.client.ClientServiceHandler;
@@ -322,11 +321,48 @@ final class SimulatedCompactor extends AbstractServer implements CompactorServic
     }
   }
 
+  public enum CoordinatorLocationType {
+    GROUP, ANY
+  };
+
+  private CompactionCoordinatorService.Client
+      getCoordinatorClient(CoordinatorLocationType locationType) throws TTransportException {
+
+    var coordinatorHost = switch (locationType) {
+      case GROUP -> {
+        var allCoordinatorLocations = getContext().getCoordinatorLocations().groupAssignments();
+        var host = allCoordinatorLocations.get(getResourceGroup());
+        if (host == null) {
+          throw new TTransportException("Did not find group " + getResourceGroup()
+              + " in coordinators " + allCoordinatorLocations);
+        }
+        yield host;
+      }
+      case ANY -> {
+        var hosts = getContext().getCoordinatorLocations().sortedUniqueHost();
+        if (hosts.isEmpty()) {
+          throw new TTransportException("There are no coordinators in zookeeper.");
+        }
+        int hashedClientAddr =
+            Math.abs(Hashing.sha256().hashString(getAdvertiseAddress().toString(), UTF_8).asInt());
+        // Hashing compactors to coordinators will spread them evenly across coordinators, however
+        // each coordinator will only have connections for #compactors/#coordinators. If compactors
+        // randomly choose a coordinator, then each coordinator would have a lot more connections.
+        // Hashing also sends the same compactor to the same coordinator, which is good because the
+        // coordinator disallows multiple concurrent reservation requests from the same compactor.
+        yield hosts.get(hashedClientAddr % hosts.size());
+      }
+    };
+
+    log.trace("CompactionCoordinator address is: {} {}", locationType, coordinatorHost);
+    return ThriftUtil.getClient(ThriftClientTypes.COORDINATOR, coordinatorHost, getContext());
+  }
+
   private TNextCompactionJob requestJob(String externalId) throws Exception {
     TDequeuedCompactionJob unreservedJob;
     CompactionCoordinatorService.Client coordinator = null;
     try {
-      coordinator = ExternalCompactionUtil.getCoordinatorClient(clientContext);
+      coordinator = getCoordinatorClient(CoordinatorLocationType.GROUP);
       unreservedJob = coordinator.getCompactionJob(TraceUtil.traceInfo(), clientContext.rpcCreds(),
           group.canonical());
     } finally {
@@ -339,20 +375,7 @@ final class SimulatedCompactor extends AbstractServer implements CompactorServic
     }
 
     try {
-      var hosts = getContext().getCoordinatorLocations().sortedUniqueHost();
-      if (hosts.isEmpty()) {
-        throw new TTransportException("There are no coordinators in zookeeper.");
-      }
-      int hashedClientAddr =
-          Math.abs(Hashing.sha256().hashString(getAdvertiseAddress().toString(), UTF_8).asInt());
-      // Hashing compactors to coordinators will spread them evenly across coordinators, however
-      // each coordinator will only have connections for #compactors/#coordinators. If compactors
-      // randomly choose a coordinator, then each coordinator would have a lot more connections.
-      // Hashing also sends the same compactor to the same coordinator, which is good because the
-      // coordinator disallows multiple concurrent reservation requests from the same compactor.
-      HostAndPort anyCoordinator = hosts.get(hashedClientAddr % hosts.size());
-      coordinator =
-          ThriftUtil.getClient(ThriftClientTypes.COORDINATOR, anyCoordinator, clientContext);
+      coordinator = getCoordinatorClient(CoordinatorLocationType.ANY);
 
       return coordinator.reserveCompactionJob(TraceUtil.traceInfo(), clientContext.rpcCreds(),
           unreservedJob.getJob(), getAdvertiseAddress().toString(), externalId);
@@ -365,7 +388,7 @@ final class SimulatedCompactor extends AbstractServer implements CompactorServic
 
   private void reportOutcome(TExternalCompactionJob job, CompactionOutcome outcome)
       throws Exception {
-    var coordinator = ExternalCompactionUtil.getCoordinatorClient(clientContext);
+    var coordinator = getCoordinatorClient(CoordinatorLocationType.ANY);
     try {
       switch (outcome) {
         case SUCCESS -> {
