@@ -20,7 +20,6 @@ package org.apache.accumulo.testing.continuous;
 
 import java.io.BufferedOutputStream;
 import java.io.PrintStream;
-import java.net.URI;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.Collection;
@@ -52,14 +51,14 @@ public class BulkIngest extends Configured implements Tool {
   @Override
   public int run(String[] args) throws Exception {
     String ingestInstanceId = UUID.randomUUID().toString();
-    String bulkDir = args[0];
+    Path bulkDir = new Path(args[0]);
 
     Job job = Job.getInstance(getConf());
     job.setJobName("BulkIngest_" + ingestInstanceId);
     job.setJarByClass(BulkIngest.class);
     // very important to prevent guava conflicts
     job.getConfiguration().set("mapreduce.job.classloader", "true");
-    FileSystem fs = FileSystem.get(URI.create(bulkDir), job.getConfiguration());
+    FileSystem fs = FileSystem.get(bulkDir.toUri(), job.getConfiguration());
 
     log.info(String.format("UUID %d %s", System.currentTimeMillis(), ingestInstanceId));
 
@@ -73,24 +72,23 @@ public class BulkIngest extends Configured implements Tool {
     args = Arrays.asList(args).subList(1, 3).toArray(new String[2]);
 
     try (ContinuousEnv env = new ContinuousEnv(args)) {
-      fs.mkdirs(fs.makeQualified(new Path(bulkDir)));
+
+      AccumuloClient client = env.getAccumuloClient();
 
       // output RFiles for the import
       job.setOutputFormatClass(AccumuloFileOutputFormat.class);
-      AccumuloFileOutputFormat.configure()
-          .outputPath(fs.makeQualified(new Path(bulkDir + "/files"))).store(job);
+      AccumuloFileOutputFormat.configure().outputPath(fs.makeQualified(bulkDir)).store(job);
 
       ContinuousInputFormat.configure(job.getConfiguration(), ingestInstanceId, env);
 
       String tableName = env.getAccumuloTableName();
 
       // create splits file for KeyRangePartitioner
-      String splitsFile = bulkDir + "/splits.txt";
-      AccumuloClient client = env.getAccumuloClient();
+      Path splitsFile = new Path(bulkDir.getParent(), bulkDir.getName() + "-splits.txt");
 
       // make sure splits file is closed before continuing
-      try (PrintStream out = new PrintStream(
-          new BufferedOutputStream(fs.create(fs.makeQualified(new Path(splitsFile)))))) {
+      try (PrintStream out =
+          new PrintStream(new BufferedOutputStream(fs.create(fs.makeQualified(splitsFile))))) {
         Collection<Text> splits =
             client.tableOperations().listSplits(tableName, env.getBulkReducers() - 1);
         splits.stream().map(Text::copyBytes).map(split -> Base64.getEncoder().encodeToString(split))
@@ -99,10 +97,16 @@ public class BulkIngest extends Configured implements Tool {
       }
 
       job.setPartitionerClass(KeyRangePartitioner.class);
-      KeyRangePartitioner.setSplitFile(job, fs.makeQualified(new Path(splitsFile)).toString());
+      KeyRangePartitioner.setSplitFile(job, fs.makeQualified(splitsFile).toString());
 
       job.waitForCompletion(true);
       boolean success = job.isSuccessful();
+
+      if (success) {
+        // remove extraneous files
+        fs.delete(splitsFile, false);
+        fs.delete(new Path(bulkDir, "_SUCCESS"), false);
+      }
 
       return success ? 0 : 1;
     }

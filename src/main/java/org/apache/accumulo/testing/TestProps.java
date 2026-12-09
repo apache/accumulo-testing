@@ -114,6 +114,7 @@ public class TestProps {
   // When using bulk import to ingest data this determines how much memory can be used to buffer
   // mutations before creating rfiles and importing them.
   public static final String CI_INGEST_BULK_MEM_LIMIT = CI_INGEST + "bulk.memory.limit";
+  public static final String CI_INGEST_BULK_IN_PACE = CI_INGEST + "bulk.inplace";
 
   /** Batch Walker **/
   // Sleep time between batch scans (in ms)
