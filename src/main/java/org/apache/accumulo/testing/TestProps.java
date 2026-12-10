@@ -184,6 +184,8 @@ public class TestProps {
   public static final String ROWHASH_OUTPUT_TABLE = ROWHASH + "output.table";
   public static final String ROWHASH_COLUMN = ROWHASH + "column";
 
+  public static final String RW_BULK_INPLACE = "test.rw.bulk.inplace";
+
   public static Properties loadFromFile(String propsFilePath) {
     try {
       return loadFromStream(new FileInputStream(propsFilePath));

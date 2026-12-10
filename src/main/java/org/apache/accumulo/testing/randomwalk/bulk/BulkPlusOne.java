@@ -36,6 +36,7 @@ import org.apache.accumulo.core.client.rfile.RFile;
 import org.apache.accumulo.core.client.rfile.RFileWriter;
 import org.apache.accumulo.core.data.Key;
 import org.apache.accumulo.core.data.Value;
+import org.apache.accumulo.testing.TestProps;
 import org.apache.accumulo.testing.randomwalk.RandWalkEnv;
 import org.apache.accumulo.testing.randomwalk.State;
 import org.apache.hadoop.fs.FileSystem;
@@ -168,11 +169,14 @@ public class BulkPlusOne extends BulkImportTest {
     makersBuilder.append("]");
     String markersLog = makersBuilder.toString();
 
-    final UUID uuid = UUID.randomUUID();
+    boolean inPlace =
+        Boolean.parseBoolean(env.getTestProperties().getProperty(TestProps.RW_BULK_INPLACE));
+    String dirName = inPlace ? env.getAccumuloClient().tableOperations().allocateBulkDirectory()
+        : UUID.randomUUID().toString();
     final FileSystem fs = (FileSystem) state.get("fs");
-    final Path dir = new Path(fs.getUri() + "/tmp", "bulk_" + uuid);
-    log.debug("{} bulk loading {} over {} from {}", uuid, value, bulkRange, dir);
-    log.debug("{} zone markers:{}", uuid, markersLog);
+    final Path dir = new Path(fs.getUri() + "/rwbulk", dirName);
+    log.debug("{} bulk loading {} over {} from {}", dirName, value, bulkRange, dir);
+    log.debug("{} zone markers:{}", dirName, markersLog);
     final int parts = env.getRandom().nextInt(10) + 1;
 
     // Must mutate all rows in the zone, so expand the start and end to encompass all the rows in
@@ -190,7 +194,7 @@ public class BulkPlusOne extends BulkImportTest {
     List<String> printRows =
         startRows.stream().map(row -> String.format(FMT, row)).collect(Collectors.toList());
 
-    log.debug("{} preparing bulk files with start rows {} last row {}", uuid, printRows,
+    log.debug("{} preparing bulk files with start rows {} last row {}", dirName, printRows,
         String.format(FMT, end));
 
     startRows.add(end);
@@ -224,13 +228,15 @@ public class BulkPlusOne extends BulkImportTest {
           writer.append(new Key(row, MARKER_CF, markerColumnQualifier), ONE);
           eCount++;
         }
-        log.debug("{} created {} with {} entries", uuid, fileName, eCount);
+        log.debug("{} created {} with {} entries", dirName, fileName, eCount);
       }
     }
     env.getAccumuloClient().tableOperations().importDirectory(dir.toString())
-        .to(Setup.getTableName()).tableTime(true).load();
-    fs.delete(dir, true);
-    log.debug("{} Finished bulk import", uuid);
+        .to(Setup.getTableName()).tableTime(true).useFilesInPlace(inPlace).load();
+    if (!inPlace) {
+      fs.delete(dir, true);
+    }
+    log.debug("{} Finished bulk import", dirName);
   }
 
   @Override
