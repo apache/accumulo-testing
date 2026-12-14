@@ -21,7 +21,12 @@ package org.apache.accumulo.testing.manager.stress.compactor;
 import java.net.InetAddress;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.List;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.slf4j.Logger;
@@ -51,11 +56,32 @@ public class StressCompactor {
       }
     }, "compactor-stress-shutdown"));
 
+    List<Future<SimulatedCompactor>> futures = new ArrayList<>(options.compactorsPerJvm);
+    ExecutorService executor = Executors.newFixedThreadPool(8);
     try {
       for (int i = 0; i < options.compactorsPerJvm; i++) {
-        SimulatedCompactor compactor = new SimulatedCompactor(options, i);
-        compactors.add(compactor);
-        compactor.start();
+        int instanceNum = i;
+        futures.add(executor.submit(() -> {
+          SimulatedCompactor compactor = new SimulatedCompactor(options, instanceNum);
+          compactor.start();
+          return compactor;
+        }));
+      }
+
+      while (!futures.isEmpty()) {
+        Iterator<Future<SimulatedCompactor>> iter = futures.iterator();
+        while (iter.hasNext()) {
+          Future<?> f = iter.next();
+          if (f.isDone()) {
+            iter.remove();
+            try {
+              compactors.add((SimulatedCompactor) f.get());
+            } catch (InterruptedException | ExecutionException e) {
+              log.warn("Failed to start simulated compactor", e);
+            }
+          }
+        }
+        Thread.sleep(2000);
       }
 
       long deadline = Math.addExact(System.currentTimeMillis(), options.duration);

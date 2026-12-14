@@ -64,6 +64,7 @@ import org.apache.accumulo.core.metrics.MetricsInfo;
 import org.apache.accumulo.core.rpc.ThriftUtil;
 import org.apache.accumulo.core.rpc.clients.ThriftClientTypes;
 import org.apache.accumulo.core.securityImpl.thrift.TCredentials;
+import org.apache.accumulo.core.spi.metrics.AccumuloMonitorMeterRegistryFactory;
 import org.apache.accumulo.core.tabletserver.thrift.ActiveCompaction;
 import org.apache.accumulo.core.tabletserver.thrift.TCompactionStats;
 import org.apache.accumulo.core.tabletserver.thrift.TExternalCompactionJob;
@@ -156,7 +157,9 @@ final class SimulatedCompactor extends AbstractServer implements CompactorServic
 
   private static String[] serverArgs(StressCompactorOptions options) {
     String compactorGroup = ResourceGroupId.of(options.resourceGroup).canonical();
-    return new String[] {"-o", Property.COMPACTOR_GROUP_NAME.getKey() + "=" + compactorGroup};
+    return new String[] {"-o", Property.COMPACTOR_GROUP_NAME.getKey() + "=" + compactorGroup, "-o",
+        Property.GENERAL_MICROMETER_FACTORY.getKey() + "="
+            + AccumuloMonitorMeterRegistryFactory.class.getName()};
   }
 
   @Override
@@ -518,5 +521,4 @@ final class SimulatedCompactor extends AbstractServer implements CompactorServic
       throw new UnknownCompactionIdException();
     }
   }
-
 }
