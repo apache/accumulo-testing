@@ -23,7 +23,9 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Random;
 import java.util.TreeSet;
@@ -207,8 +209,37 @@ final class ManagerStressWorker {
       case AVAILABILITY -> changeAvailability(client, pool, slot, random, submission);
       case COMPACT -> {
         submission.markSubmitted();
-        client.tableOperations().compact(tableName,
-            new CompactionConfig().setFlush(true).setWait(false));
+
+        // Compact between 1 and 10 tablets in the table
+        Collection<Text> splits = client.tableOperations().listSplits(tableName);
+        int splitRange = splits.size() - ManagerStressRows.MIN_INITIAL_SPLITS + 1;
+        int start = random.nextInt(splitRange);
+        int numTablets = random.nextInt(10);
+
+        Text startRow = null;
+        Text endRow = null;
+
+        Iterator<Text> iter = splits.iterator();
+        int count = 0;
+        while (iter.hasNext()) {
+          Text split = iter.next();
+          if (count < start) {
+            count++;
+            continue;
+          } else if (count == start) {
+            count++;
+            startRow = split;
+            endRow = split;
+          } else if (count > start && count <= start + numTablets) {
+            count++;
+            endRow = split;
+          } else {
+            break;
+          }
+        }
+
+        client.tableOperations().compact(tableName, new CompactionConfig().setStartRow(startRow)
+            .setEndRow(endRow).setFlush(true).setWait(false));
         log.debug("Worker {} submitted a compaction for table {}", options.workerId, tableName);
         yield true;
       }
