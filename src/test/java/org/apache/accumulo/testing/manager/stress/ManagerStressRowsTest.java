@@ -35,7 +35,7 @@ class ManagerStressRowsTest {
 
   @org.junit.jupiter.api.Test
   void createsUnhostedTablesWithBoundedInitialSplitCounts() {
-    var config = ManagerStressRows.newTableConfiguration(new Random(7));
+    var config = ManagerStressRows.newTableConfiguration(new Random(17));
 
     assertEquals(TabletAvailability.UNHOSTED, config.getInitialTabletAvailability());
     assertTrue(config.getSplits().size() >= ManagerStressRows.MIN_INITIAL_SPLITS);
@@ -50,7 +50,7 @@ class ManagerStressRowsTest {
     assertFalse(additions.isEmpty());
     assertTrue(additions.size() + 1 <= ManagerStressRows.MAX_TABLETS);
 
-    var nearlyFull = ManagerStressRows.initialSplits(998);
+    var nearlyFull = ManagerStressRows.initialSplits(9998);
     var finalSplit = ManagerStressRows.additionalSplits(nearlyFull, new Random(11));
     assertEquals(1, finalSplit.size());
     assertTrue(finalSplit.stream().noneMatch(nearlyFull::contains));

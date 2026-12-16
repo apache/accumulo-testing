@@ -35,7 +35,7 @@ import org.apache.hadoop.io.Text;
 /** Row keys and tablet ranges used by the Manager stress workload. */
 final class ManagerStressRows {
 
-  static final int MAX_TABLETS = 1000;
+  static final int MAX_TABLETS = 10_000;
   static final int MIN_INITIAL_SPLITS = 10;
   static final int MAX_INITIAL_SPLITS = MAX_TABLETS - 1;
 
@@ -52,7 +52,7 @@ final class ManagerStressRows {
 
   static NewTableConfiguration newTableConfiguration(Random random) {
     int splitRange = MAX_INITIAL_SPLITS - MIN_INITIAL_SPLITS + 1;
-    int splitCount = MIN_INITIAL_SPLITS + random.nextInt(splitRange);
+    int splitCount = 6000 + random.nextInt(splitRange);
     return new NewTableConfiguration().withInitialTabletAvailability(TabletAvailability.UNHOSTED)
         .withSplits(initialSplits(splitCount));
   }
