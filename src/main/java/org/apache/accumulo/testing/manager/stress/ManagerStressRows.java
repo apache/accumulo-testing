@@ -36,7 +36,7 @@ import org.apache.hadoop.io.Text;
 final class ManagerStressRows {
 
   static final int MAX_TABLETS = 10_000;
-  static final int MIN_INITIAL_SPLITS = 10;
+  static final int MIN_INITIAL_SPLITS = 5000;
   static final int MAX_INITIAL_SPLITS = MAX_TABLETS - 1;
 
   private static final BigInteger ROW_SPACE = BigInteger.ONE.shiftLeft(64);
@@ -52,15 +52,15 @@ final class ManagerStressRows {
 
   static NewTableConfiguration newTableConfiguration(Random random) {
     int splitRange = MAX_INITIAL_SPLITS - MIN_INITIAL_SPLITS + 1;
-    int splitCount = 6000 + random.nextInt(splitRange);
+    int splitCount = MIN_INITIAL_SPLITS + random.nextInt(splitRange);
     return new NewTableConfiguration().withInitialTabletAvailability(TabletAvailability.UNHOSTED)
         .withSplits(initialSplits(splitCount));
   }
 
   static SortedSet<Text> initialSplits(int splitCount) {
     if (splitCount < MIN_INITIAL_SPLITS || splitCount > MAX_INITIAL_SPLITS) {
-      throw new IllegalArgumentException("Initial split count must be between " + MIN_INITIAL_SPLITS
-          + " and " + MAX_INITIAL_SPLITS);
+      throw new IllegalArgumentException("Initial split count " + splitCount + " must be between "
+          + MIN_INITIAL_SPLITS + " and " + MAX_INITIAL_SPLITS);
     }
     TreeSet<Text> splits = new TreeSet<>();
     BigInteger denominator = BigInteger.valueOf((long) splitCount + 1);
