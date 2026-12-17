@@ -115,6 +115,7 @@ public class TestProps {
   // mutations before creating rfiles and importing them.
   public static final String CI_INGEST_BULK_MEM_LIMIT = CI_INGEST + "bulk.memory.limit";
   public static final String CI_INGEST_BULK_IN_PACE = CI_INGEST + "bulk.inplace";
+  public static final String CI_INGEST_BULK_WRITE_THREADS = CI_INGEST + "bulk.write.threads";
 
   /** Batch Walker **/
   // Sleep time between batch scans (in ms)

@@ -18,6 +18,8 @@
  */
 package org.apache.accumulo.testing.continuous;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -27,13 +29,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.SortedSet;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import org.apache.accumulo.core.client.AccumuloClient;
 import org.apache.accumulo.core.client.BatchWriter;
 import org.apache.accumulo.core.client.MutationsRejectedException;
 import org.apache.accumulo.core.client.rfile.RFile;
-import org.apache.accumulo.core.client.rfile.RFileWriter;
 import org.apache.accumulo.core.data.Key;
 import org.apache.accumulo.core.data.KeyValue;
 import org.apache.accumulo.core.data.LoadPlan;
@@ -64,12 +68,14 @@ public class FlakyBulkBatchWriter implements BatchWriter {
   private final long memLimit;
   private final Supplier<SortedSet<Text>> splitSupplier;
   private final boolean inPlaceBulk;
+  private final int writeThreads;
 
   private long memUsed;
   private boolean closed = false;
 
   public FlakyBulkBatchWriter(AccumuloClient client, String tableName, FileSystem fileSystem,
-      Path workPath, long memLimit, Supplier<SortedSet<Text>> splitSupplier, boolean inPlaceBulk) {
+      Path workPath, long memLimit, Supplier<SortedSet<Text>> splitSupplier, boolean inPlaceBulk,
+      int writeThreads) {
     this.client = client;
     this.tableName = tableName;
     this.fileSystem = fileSystem;
@@ -77,6 +83,7 @@ public class FlakyBulkBatchWriter implements BatchWriter {
     this.memLimit = memLimit;
     this.splitSupplier = splitSupplier;
     this.inPlaceBulk = inPlaceBulk;
+    this.writeThreads = writeThreads;
   }
 
   @Override
@@ -98,11 +105,24 @@ public class FlakyBulkBatchWriter implements BatchWriter {
     }
   }
 
+  private void writeBuffer(String path, List<KeyValue> data) {
+    try (var writer = RFile.newWriter().to(path).withFileSystem(fileSystem).build()) {
+      for (var kv : data) {
+        writer.append(kv.getKey(), kv.getValue());
+      }
+      log.trace("Created new file {}", path);
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
+
   @Override
   public synchronized void flush() throws MutationsRejectedException {
     Preconditions.checkState(!closed);
+    ExecutorService executor = Executors.newFixedThreadPool(writeThreads);
 
     try {
+      long start = System.nanoTime();
       var splits = splitSupplier.get();
 
       String bulkDir = inPlaceBulk ? client.tableOperations().allocateBulkDirectory()
@@ -130,7 +150,6 @@ public class FlakyBulkBatchWriter implements BatchWriter {
 
       keysValues.sort(Map.Entry.comparingByKey());
 
-      RFileWriter writer = null;
       byte[] currEndRow = null;
       int nextFileNameCounter = 0;
 
@@ -147,13 +166,21 @@ public class FlakyBulkBatchWriter implements BatchWriter {
       // To fix the code above it should be replaced with the following
       // Comparator<byte[]> comparator = UnsignedBytes.lexicographicalComparator();
 
+      List<KeyValue> buffer = null;
+      String filename = null;
+      List<Future<?>> futures = new ArrayList<>();
+
       for (var keyValue : keysValues) {
         var key = keyValue.getKey();
-        if (writer == null || (currEndRow != null
+        if (buffer == null || (currEndRow != null
             && comparator.compare(key.getRowData().toArray(), currEndRow) > 0)) {
-          if (writer != null) {
-            writer.close();
+          if (buffer != null) {
+            var path = tmpDir + "/" + filename;
+            var data = buffer;
+            futures.add(executor.submit(() -> writeBuffer(path, data)));
           }
+
+          buffer = new ArrayList<>();
 
           // When the above code prematurely closes a rfile because of the incorrect comparator, the
           // following code will find a new Tablet. Since the following code uses the Text
@@ -167,20 +194,28 @@ public class FlakyBulkBatchWriter implements BatchWriter {
           var tabletEndRow = tailSet.isEmpty() ? null : tailSet.first();
           currEndRow = tabletEndRow == null ? null : tabletEndRow.copyBytes();
 
-          String filename = String.format("bbw-%05d.rf", nextFileNameCounter++);
-          writer = RFile.newWriter().to(tmpDir + "/" + filename).withFileSystem(fileSystem).build();
+          filename = String.format("bbw-%05d.rf", nextFileNameCounter++);
           loadPlanBuilder = loadPlanBuilder.loadFileTo(filename, LoadPlan.RangeType.TABLE,
               tabletPrevRow, tabletEndRow);
 
-          log.debug("Created new file {} for range {} {}", filename, tabletPrevRow, tabletEndRow);
+          log.trace("Creating new file {} for range {} {}", filename, tabletPrevRow, tabletEndRow);
         }
-
-        writer.append(key, keyValue.getValue());
+        buffer.add(keyValue);
       }
 
-      if (writer != null) {
-        writer.close();
+      if (buffer != null) {
+        var path = tmpDir + "/" + filename;
+        var data = buffer;
+        futures.add(executor.submit(() -> writeBuffer(path, data)));
       }
+
+      for (var future : futures) {
+        future.get();
+      }
+      long finish = System.nanoTime();
+
+      log.debug("Wrote {} files in {} ms", futures.size(),
+          TimeUnit.NANOSECONDS.toMillis(finish - start));
 
       // TODO make table time configurable?
       var loadPlan = loadPlanBuilder.build();
@@ -203,6 +238,8 @@ public class FlakyBulkBatchWriter implements BatchWriter {
     } catch (Exception e) {
       closed = true;
       throw new MutationsRejectedException(client, List.of(), Map.of(), List.of(), 1, e);
+    } finally {
+      executor.shutdownNow();
     }
   }
 
