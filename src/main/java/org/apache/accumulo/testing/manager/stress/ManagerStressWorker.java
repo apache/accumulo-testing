@@ -214,7 +214,7 @@ final class ManagerStressWorker {
         Collection<Text> splits = client.tableOperations().listSplits(tableName);
         int splitRange = splits.size() - ManagerStressRows.MIN_INITIAL_SPLITS + 1;
         int start = random.nextInt(splitRange);
-        int numTablets = random.nextInt(10);
+        int end = start + random.nextInt(10) + 1;
 
         Text startRow = null;
         Text endRow = null;
@@ -225,12 +225,11 @@ final class ManagerStressWorker {
           Text split = iter.next();
           if (count < start) {
             count++;
-            continue;
           } else if (count == start) {
             count++;
             startRow = split;
             endRow = split;
-          } else if (count > start && count <= start + numTablets) {
+          } else if (count > start && count <= end) {
             count++;
             endRow = split;
           } else {
@@ -361,14 +360,10 @@ final class ManagerStressWorker {
         FSDataOutputStream out = fileSystem.create(stagedFile, false)) {
       IOUtils.copyBytes(in, out, new Configuration(), false);
     }
-    try {
-      submission.markSubmitted();
-      client.tableOperations().importDirectory(importDir.toString()).to(tableName).tableTime(true)
-          .load();
-      log.debug("Worker {} bulk imported data into table {}", options.workerId, tableName);
-    } finally {
-      fileSystem.delete(importDir, true);
-    }
+    submission.markSubmitted();
+    client.tableOperations().importDirectory(importDir.toString()).to(tableName).tableTime(true)
+        .useFilesInPlace(true).load();
+    log.debug("Worker {} bulk imported data into table {}", options.workerId, tableName);
   }
 
   private void prepareBulkFile(Random random) throws IOException {
