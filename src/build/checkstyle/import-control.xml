@@ -62,6 +62,8 @@
     <allow pkg="org.apache.accumulo.server.rpc"/>
     <allow class="org.apache.accumulo.core.util.threads.ThreadPools"/>
     <allow class="org.apache.accumulo.core.util.cleaner.CleanerUtil"/>
+    <allow class="org.apache.accumulo.core.Constants"/>
+    <allow class="org.apache.accumulo.core.zookeeper.ZooCache"/>
 
     <!-- disallow everything else coming from accumulo -->
     <disallow pkg="org.apache.accumulo"/>

@@ -28,7 +28,12 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiFunction;
 
+import org.apache.accumulo.core.conf.SiteConfiguration;
+import org.apache.accumulo.core.data.ResourceGroupId;
+import org.apache.accumulo.server.ServerContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -48,6 +53,10 @@ public class StressCompactor {
     }
     options.validate();
 
+    AtomicReference<ServerContext> shared = new AtomicReference<>();
+    BiFunction<SiteConfiguration,ResourceGroupId,ServerContext> factory = (conf, rg) -> shared
+        .updateAndGet(ctx -> ctx != null ? ctx : new StressServerContext(conf, rg));
+
     List<SimulatedCompactor> compactors = new ArrayList<>(options.compactorsPerJvm);
     AtomicBoolean stopping = new AtomicBoolean();
     Runtime.getRuntime().addShutdownHook(new Thread(() -> {
@@ -62,7 +71,7 @@ public class StressCompactor {
       for (int i = 0; i < options.compactorsPerJvm; i++) {
         int instanceNum = i;
         futures.add(executor.submit(() -> {
-          SimulatedCompactor compactor = new SimulatedCompactor(options, instanceNum);
+          SimulatedCompactor compactor = new SimulatedCompactor(options, instanceNum, factory);
           compactor.start();
           return compactor;
         }));
