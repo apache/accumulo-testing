@@ -52,6 +52,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.google.common.base.Preconditions;
+import com.google.common.base.Strings;
 import com.google.common.base.Supplier;
 import com.google.common.base.Suppliers;
 
@@ -105,7 +106,7 @@ public class ContinuousIngest {
 
     public MinMaxRandomGeneratorFactory(long rowMin, long rowMax, Random random) {
       Preconditions.checkState(0 <= rowMin && rowMin <= rowMax,
-          "Bad rowMin/rowMax, must conform to: 0 <= rowMin <= rowMax");
+          "Bad rowMin/rowMax, must conform to: 0 <= rowMin:%s <= rowMax:%s", rowMin, rowMax);
       generator = () -> ContinuousIngest.genLong(rowMin, rowMax, random);
     }
 
@@ -152,17 +153,23 @@ public class ContinuousIngest {
           // TODO this handling may not be correct, but it will not introduce errors but may cause
           // writing a small amount of data to an extra tablet.
           byte[] bytes = split.copyBytes();
-          int len = bytes.length;
           int last = bytes.length - 1;
-          if (bytes[last] < '0') {
-            len = last;
-          } else if (bytes[last] > '9' && bytes[last] < 'a') {
+          int lastByte = 0xff & bytes[last];
+          String splitStr = null;
+          if (lastByte < '0') {
+            splitStr = new String(bytes, 0, last, UTF_8);
+          } else if (lastByte > '9' && lastByte < 'a') {
             bytes[last] = '9';
-          } else if (bytes[last] > 'f') {
+            splitStr = new String(bytes, UTF_8);
+            splitStr = Strings.padEnd(splitStr, 16, 'f');
+          } else if (lastByte > 'f') {
             bytes[last] = 'f';
+            splitStr = new String(bytes, UTF_8);
+            splitStr = Strings.padEnd(splitStr, 16, 'f');
+          } else {
+            splitStr = new String(bytes, UTF_8);
           }
 
-          var splitStr = new String(bytes, 0, len, UTF_8);
           var splitNum = Long.parseLong(splitStr, 16) << (64 - splitStr.length() * 4);
           allGenerators.add(new MinMaxRandomGeneratorFactory(prev, splitNum, random).get());
           prev = splitNum;
@@ -199,8 +206,10 @@ public class ContinuousIngest {
           var memLimit = Long.parseLong(testProps.getProperty(TestProps.CI_INGEST_BULK_MEM_LIMIT));
           var inPlaceBulk =
               Boolean.parseBoolean(testProps.getProperty(TestProps.CI_INGEST_BULK_IN_PACE));
+          var writeThreads =
+              Integer.parseInt(testProps.getProperty(TestProps.CI_INGEST_BULK_WRITE_THREADS));
           return tableName -> new FlakyBulkBatchWriter(client, tableName, filesystem, workDir,
-              memLimit, splitSupplier, inPlaceBulk);
+              memLimit, splitSupplier, inPlaceBulk, writeThreads);
         } catch (IOException e) {
           throw new UncheckedIOException(e);
         }
