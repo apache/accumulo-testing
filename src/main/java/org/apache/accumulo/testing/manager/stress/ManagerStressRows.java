@@ -30,6 +30,7 @@ import java.util.TreeSet;
 
 import org.apache.accumulo.core.client.admin.NewTableConfiguration;
 import org.apache.accumulo.core.client.admin.TabletAvailability;
+import org.apache.accumulo.core.conf.Property;
 import org.apache.accumulo.core.data.RowRange;
 import org.apache.hadoop.io.Text;
 
@@ -51,7 +52,9 @@ final class ManagerStressRows {
   private ManagerStressRows() {}
 
   static NewTableConfiguration newTableConfiguration() {
-    return new NewTableConfiguration().setProperties(Map.of("table.bulk.max.tablets", "0"))
+    return new NewTableConfiguration()
+        .setProperties(Map.of(Property.TABLE_BULK_MAX_TABLETS.getKey(), "0",
+            Property.TABLE_MAJC_RATIO.getKey(), "1.0"))
         .withInitialTabletAvailability(TabletAvailability.UNHOSTED);
   }
 

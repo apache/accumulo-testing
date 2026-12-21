@@ -358,7 +358,7 @@ final class SimulatedCompactor extends AbstractServer implements CompactorServic
     };
 
     log.trace("CompactionCoordinator address is: {} {}", locationType, coordinatorHost);
-    return ThriftUtil.getClient(ThriftClientTypes.COORDINATOR, coordinatorHost, getContext());
+    return ThriftUtil.getClient(ThriftClientTypes.COORDINATOR, coordinatorHost, clientContext);
   }
 
   private TNextCompactionJob requestJob(String externalId) throws Exception {
