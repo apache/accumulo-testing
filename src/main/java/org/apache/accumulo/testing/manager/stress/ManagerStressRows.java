@@ -23,6 +23,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 import java.util.SortedSet;
 import java.util.TreeSet;
@@ -50,7 +51,8 @@ final class ManagerStressRows {
   private ManagerStressRows() {}
 
   static NewTableConfiguration newTableConfiguration() {
-    return new NewTableConfiguration().withInitialTabletAvailability(TabletAvailability.UNHOSTED);
+    return new NewTableConfiguration().setProperties(Map.of("table.bulk.max.tablets", "0"))
+        .withInitialTabletAvailability(TabletAvailability.UNHOSTED);
   }
 
   static SortedSet<Text> initialSplits(Random random) {
