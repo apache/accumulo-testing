@@ -25,11 +25,9 @@ import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Random;
 import java.util.TreeSet;
-import java.util.UUID;
 
 import org.apache.accumulo.core.client.Accumulo;
 import org.apache.accumulo.core.client.AccumuloClient;
@@ -210,32 +208,23 @@ final class ManagerStressWorker {
       case COMPACT -> {
         submission.markSubmitted();
 
-        // Compact between 1 and 10 tablets in the table
+        // Compact between 1 and 10 contiguous tablets in the table
         Collection<Text> splits = client.tableOperations().listSplits(tableName);
-        int splitRange = splits.size() - ManagerStressRows.MIN_INITIAL_SPLITS + 1;
-        int start = random.nextInt(splitRange);
-        int end = start + random.nextInt(10) + 1;
-
-        Text startRow = null;
-        Text endRow = null;
-
-        Iterator<Text> iter = splits.iterator();
-        int count = 0;
-        while (iter.hasNext()) {
-          Text split = iter.next();
-          if (count < start) {
-            count++;
-          } else if (count == start) {
-            count++;
-            startRow = split;
-            endRow = split;
-          } else if (count > start && count <= end) {
-            count++;
-            endRow = split;
-          } else {
-            break;
-          }
+        List<Text> splitList = null;
+        if (splits instanceof List) {
+          splitList = (List<Text>) splits;
+        } else {
+          splitList = List.copyOf(splits);
         }
+
+        final int maxTabletsToCompact = 10;
+        int start = random.nextInt(splitList.size() - maxTabletsToCompact);
+        Text startRow = splitList.get(start);
+
+        // Add one because nextInt can return 0 and end needs
+        // to be greater than start.
+        int end = start + random.nextInt(maxTabletsToCompact) + 1;
+        Text endRow = splitList.get(end);
 
         client.tableOperations().compact(tableName, new CompactionConfig().setStartRow(startRow)
             .setEndRow(endRow).setFlush(true).setWait(false));
@@ -352,8 +341,8 @@ final class ManagerStressWorker {
 
   private void bulkImport(AccumuloClient client, String tableName, SubmissionTracker submission)
       throws Exception {
-    Path importDir =
-        new Path(workerBulkDir, "import-" + UUID.randomUUID().toString().replace("-", ""));
+    String bulkDir = client.tableOperations().allocateBulkDirectory();
+    Path importDir = new Path(workerBulkDir, bulkDir);
     Path stagedFile = new Path(importDir, "one-entry.rf");
     fileSystem.mkdirs(importDir);
     try (FSDataInputStream in = fileSystem.open(seedFile);
