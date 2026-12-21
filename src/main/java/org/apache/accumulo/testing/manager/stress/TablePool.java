@@ -32,10 +32,13 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
+import java.util.SortedSet;
+import java.util.TreeSet;
 
 import org.apache.accumulo.core.client.AccumuloClient;
 import org.apache.accumulo.core.client.TableNotFoundException;
 import org.apache.accumulo.core.client.admin.NewTableConfiguration;
+import org.apache.hadoop.io.Text;
 
 /** Shared, locally locked table-pool state for coordinator and worker JVMs. */
 final class TablePool {
@@ -213,8 +216,16 @@ final class TablePool {
   private void createTable(AccumuloClient client, String tableName, int slot, long generation)
       throws Exception {
     long seed = splitSeed ^ ((long) slot * 0x9e3779b97f4a7c15L) ^ Long.rotateLeft(generation, 32);
-    NewTableConfiguration config = ManagerStressRows.newTableConfiguration(new Random(seed));
+    NewTableConfiguration config = ManagerStressRows.newTableConfiguration();
     client.tableOperations().create(tableName, config);
+
+    final SortedSet<Text> splits = ManagerStressRows.initialSplits(new Random(seed));
+    final int batchSize = 10_000;
+    List<Text> list = new ArrayList<>(splits);
+    for (int i = 0; i < list.size(); i += batchSize) {
+      int end = Math.min(i + batchSize, list.size());
+      client.tableOperations().addSplits(tableName, new TreeSet<Text>(list.subList(i, end)));
+    }
   }
 
   private Slot reserve(int preferredIndex, boolean vacant, boolean incrementGeneration)

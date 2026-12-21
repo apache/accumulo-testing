@@ -23,8 +23,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.math.BigInteger;
 import java.util.List;
 import java.util.Random;
+import java.util.SortedSet;
 import java.util.TreeSet;
 
 import org.apache.accumulo.core.client.admin.TabletAvailability;
@@ -35,27 +37,36 @@ class ManagerStressRowsTest {
 
   @org.junit.jupiter.api.Test
   void createsUnhostedTablesWithBoundedInitialSplitCounts() {
-    var config = ManagerStressRows.newTableConfiguration(new Random(17));
-
+    var config = ManagerStressRows.newTableConfiguration();
     assertEquals(TabletAvailability.UNHOSTED, config.getInitialTabletAvailability());
-    assertTrue(config.getSplits().size() >= ManagerStressRows.MIN_INITIAL_SPLITS);
-    assertTrue(config.getSplits().size() <= ManagerStressRows.MAX_INITIAL_SPLITS);
-    assertEquals(config.getSplits().size(), new TreeSet<>(config.getSplits()).size());
-    config.getSplits().forEach(split -> assertTrue(split.toString().matches("[0-9a-f]{16}")));
+
+    SortedSet<Text> splits = ManagerStressRows.initialSplits(new Random(17));
+    assertTrue(splits.size() >= ManagerStressRows.MIN_INITIAL_SPLITS);
+    assertTrue(splits.size() <= ManagerStressRows.MAX_INITIAL_SPLITS);
+    assertEquals(splits.size(), new TreeSet<>(splits).size());
+    splits.forEach(split -> assertTrue(split.toString().matches("[0-9a-f]{16}")));
   }
 
   @org.junit.jupiter.api.Test
-  void addedSplitsRespectTheThousandTabletLimit() {
+  void addedSplitsRespectTheTabletLimit() {
     var additions = ManagerStressRows.additionalSplits(List.of(), new Random(5));
     assertFalse(additions.isEmpty());
     assertTrue(additions.size() + 1 <= ManagerStressRows.MAX_TABLETS);
 
-    var nearlyFull = ManagerStressRows.initialSplits(9998);
-    var finalSplit = ManagerStressRows.additionalSplits(nearlyFull, new Random(11));
-    assertEquals(1, finalSplit.size());
-    assertTrue(finalSplit.stream().noneMatch(nearlyFull::contains));
+    var initialSplits = ManagerStressRows.initialSplits(new Random(17));
+    assertTrue(initialSplits.size() > 500_000);
 
-    var full = ManagerStressRows.initialSplits(ManagerStressRows.MAX_INITIAL_SPLITS);
+    additions = ManagerStressRows.additionalSplits(initialSplits, new Random(11));
+    assertTrue(additions.size() < ManagerStressRows.MAX_TABLETS - initialSplits.size());
+    assertTrue(additions.stream().noneMatch(initialSplits::contains));
+
+    TreeSet<Text> full = new TreeSet<>();
+    BigInteger denominator = BigInteger.valueOf(ManagerStressRows.MAX_INITIAL_SPLITS + 1);
+    for (int i = 1; i <= ManagerStressRows.MAX_INITIAL_SPLITS; i++) {
+      BigInteger row =
+          ManagerStressRows.ROW_SPACE.multiply(BigInteger.valueOf(i)).divide(denominator);
+      full.add(ManagerStressRows.row(row));
+    }
     assertTrue(ManagerStressRows.additionalSplits(full, new Random(13)).isEmpty());
   }
 
