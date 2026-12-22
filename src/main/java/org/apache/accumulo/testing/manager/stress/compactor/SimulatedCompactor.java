@@ -28,14 +28,12 @@ import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.LongAdder;
+import java.util.function.BiFunction;
 import java.util.random.RandomGenerator;
 
 import org.apache.accumulo.core.cli.ServerOpts;
-import org.apache.accumulo.core.client.Accumulo;
-import org.apache.accumulo.core.client.AccumuloClient;
 import org.apache.accumulo.core.client.AccumuloSecurityException;
 import org.apache.accumulo.core.client.admin.servers.ServerId.Type;
-import org.apache.accumulo.core.clientImpl.ClientContext;
 import org.apache.accumulo.core.clientImpl.thrift.SecurityErrorCode;
 import org.apache.accumulo.core.clientImpl.thrift.TInfo;
 import org.apache.accumulo.core.clientImpl.thrift.ThriftSecurityException;
@@ -105,7 +103,6 @@ final class SimulatedCompactor extends AbstractServer implements CompactorServic
   private final int instanceNumber;
   private final UUID serverUuid = UUID.randomUUID();
   private final ResourceGroupId group;
-  private final ClientContext clientContext;
   private final RandomGenerator random;
   private final AtomicBoolean stopping = new AtomicBoolean();
   private final AtomicBoolean closed = new AtomicBoolean();
@@ -120,36 +117,19 @@ final class SimulatedCompactor extends AbstractServer implements CompactorServic
   private Thread worker;
   private volatile String advertisedAddress;
 
-  SimulatedCompactor(StressCompactorOptions options, int instanceNumber) throws Exception {
-    super(Type.COMPACTOR, new ServerOpts(), ServerContext::new, serverArgs(options));
+  SimulatedCompactor(StressCompactorOptions options, int instanceNumber,
+      BiFunction<SiteConfiguration,ResourceGroupId,ServerContext> ctxFactory) throws Exception {
+    super(Type.COMPACTOR, new ServerOpts(), ctxFactory, serverArgs(options));
     this.options = options;
     this.instanceNumber = instanceNumber;
     this.group = getResourceGroup();
     this.serverContext = getContext();
-    ClientContext newClientContext;
-    try {
-      newClientContext = createClientContext(options.getClientProps());
-    } catch (Exception e) {
-      try {
-        super.close();
-      } catch (Exception cleanupError) {
-        e.addSuppressed(cleanupError);
-      }
-      throw e;
-    }
-    this.clientContext = newClientContext;
     String configuredGroup =
         serverContext.getSiteConfiguration().get(Property.COMPACTOR_GROUP_NAME);
-    if (!group.canonical().equals(configuredGroup)
-        || !clientContext.getInstanceID().equals(serverContext.getInstanceID())) {
-      try {
-        clientContext.close();
-      } finally {
-        super.close();
-      }
+    if (!group.canonical().equals(configuredGroup)) {
+      super.close();
       throw new IllegalStateException("Simulated Compactor configuration mismatch: group="
-          + configuredGroup + ", expectedGroup=" + group.canonical()
-          + "; client and server contexts must also use the same Accumulo instance");
+          + configuredGroup + ", expectedGroup=" + group.canonical());
     }
     this.random = new java.util.Random(options.seed + instanceNumber * 0x9e3779b97f4a7c15L);
   }
@@ -243,19 +223,6 @@ final class SimulatedCompactor extends AbstractServer implements CompactorServic
         serverContext.getSaslParams(), serverContext.getClientTimeoutInMillis(),
         conf.getCount(Property.RPC_BACKLOG), serverContext.getMetricsInfo(),
         address.toArray(HostAndPort[]::new));
-  }
-
-  private static ClientContext createClientContext(java.util.Properties clientProperties) {
-    AccumuloClient client = Accumulo.newClient().from(clientProperties).build();
-    if (client instanceof ClientContext context) {
-      return context;
-    }
-    try {
-      client.close();
-    } catch (Exception e) {
-      log.warn("Could not close unsupported client implementation", e);
-    }
-    throw new IllegalStateException("Expected the Accumulo client builder to return ClientContext");
   }
 
   private void runLoop() {
@@ -366,10 +333,10 @@ final class SimulatedCompactor extends AbstractServer implements CompactorServic
     CompactionCoordinatorService.Client coordinator = null;
     try {
       coordinator = getCoordinatorClient(CoordinatorLocationType.GROUP);
-      unreservedJob = coordinator.getCompactionJob(TraceUtil.traceInfo(), clientContext.rpcCreds(),
+      unreservedJob = coordinator.getCompactionJob(TraceUtil.traceInfo(), getContext().rpcCreds(),
           group.canonical());
     } finally {
-      ThriftUtil.returnClient(coordinator, clientContext);
+      ThriftUtil.returnClient(coordinator, getContext());
     }
 
     if (unreservedJob.getJob() == null) {
@@ -380,12 +347,12 @@ final class SimulatedCompactor extends AbstractServer implements CompactorServic
     try {
       coordinator = getCoordinatorClient(CoordinatorLocationType.ANY);
 
-      return coordinator.reserveCompactionJob(TraceUtil.traceInfo(), clientContext.rpcCreds(),
+      return coordinator.reserveCompactionJob(TraceUtil.traceInfo(), getContext().rpcCreds(),
           unreservedJob.getJob(), getAdvertiseAddress().toString(), externalId);
     } catch (Exception e) {
       throw e;
     } finally {
-      ThriftUtil.returnClient(coordinator, clientContext);
+      ThriftUtil.returnClient(coordinator, getContext());
     }
   }
 
@@ -399,19 +366,19 @@ final class SimulatedCompactor extends AbstractServer implements CompactorServic
           stats.setEntriesRead(0);
           stats.setEntriesWritten(0);
           stats.setFileSize(0);
-          coordinator.compactionCompleted(TraceUtil.traceInfo(), clientContext.rpcCreds(),
+          coordinator.compactionCompleted(TraceUtil.traceInfo(), getContext().rpcCreds(),
               job.getExternalCompactionId(), job.getExtent(), stats, group.canonical(),
               advertisedAddress);
           counters.successes.increment();
         }
         case FAILURE -> {
-          coordinator.compactionFailed(TraceUtil.traceInfo(), clientContext.rpcCreds(),
+          coordinator.compactionFailed(TraceUtil.traceInfo(), getContext().rpcCreds(),
               job.getExternalCompactionId(), job.getExtent(), "simulated compaction failure",
               TCompactionState.FAILED, group.canonical(), advertisedAddress);
           counters.failures.increment();
         }
         case CANCELLATION -> {
-          coordinator.compactionFailed(TraceUtil.traceInfo(), clientContext.rpcCreds(),
+          coordinator.compactionFailed(TraceUtil.traceInfo(), getContext().rpcCreds(),
               job.getExternalCompactionId(), job.getExtent(), "simulated compaction cancellation",
               TCompactionState.CANCELLED, group.canonical(), advertisedAddress);
           counters.cancellations.increment();
@@ -425,7 +392,7 @@ final class SimulatedCompactor extends AbstractServer implements CompactorServic
       log.info("Simulated compaction {} finished with state {}", job.getExternalCompactionId(),
           state);
     } finally {
-      ThriftUtil.returnClient(coordinator, clientContext);
+      ThriftUtil.returnClient(coordinator, getContext());
     }
   }
 
@@ -490,11 +457,6 @@ final class SimulatedCompactor extends AbstractServer implements CompactorServic
     }
     if (serviceAddress != null) {
       serviceAddress.server.stop();
-    }
-    try {
-      clientContext.close();
-    } catch (Exception e) {
-      log.warn("Could not close client context for simulated Compactor {}", instanceNumber, e);
     }
     super.close();
     log.info(
