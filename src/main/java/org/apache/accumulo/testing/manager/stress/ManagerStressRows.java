@@ -23,23 +23,24 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 import java.util.SortedSet;
 import java.util.TreeSet;
 
 import org.apache.accumulo.core.client.admin.NewTableConfiguration;
 import org.apache.accumulo.core.client.admin.TabletAvailability;
+import org.apache.accumulo.core.conf.Property;
 import org.apache.accumulo.core.data.RowRange;
 import org.apache.hadoop.io.Text;
 
 /** Row keys and tablet ranges used by the Manager stress workload. */
 final class ManagerStressRows {
 
-  static final int MAX_TABLETS = 10_000;
-  static final int MIN_INITIAL_SPLITS = 5000;
+  static final int MAX_TABLETS = 1_000_000;
+  static final int MIN_INITIAL_SPLITS = 500_000;
   static final int MAX_INITIAL_SPLITS = MAX_TABLETS - 1;
-
-  private static final BigInteger ROW_SPACE = BigInteger.ONE.shiftLeft(64);
+  static final BigInteger ROW_SPACE = BigInteger.ONE.shiftLeft(64);
 
   record MergeRange(Text start, Text end, int tabletCount) {
   }
@@ -50,18 +51,16 @@ final class ManagerStressRows {
 
   private ManagerStressRows() {}
 
-  static NewTableConfiguration newTableConfiguration(Random random) {
-    int splitRange = MAX_INITIAL_SPLITS - MIN_INITIAL_SPLITS + 1;
-    int splitCount = MIN_INITIAL_SPLITS + random.nextInt(splitRange);
-    return new NewTableConfiguration().withInitialTabletAvailability(TabletAvailability.UNHOSTED)
-        .withSplits(initialSplits(splitCount));
+  static NewTableConfiguration newTableConfiguration() {
+    return new NewTableConfiguration()
+        .setProperties(Map.of(Property.TABLE_BULK_MAX_TABLETS.getKey(), "0",
+            Property.TABLE_MAJC_RATIO.getKey(), "1.0"))
+        .withInitialTabletAvailability(TabletAvailability.UNHOSTED);
   }
 
-  static SortedSet<Text> initialSplits(int splitCount) {
-    if (splitCount < MIN_INITIAL_SPLITS || splitCount > MAX_INITIAL_SPLITS) {
-      throw new IllegalArgumentException("Initial split count " + splitCount + " must be between "
-          + MIN_INITIAL_SPLITS + " and " + MAX_INITIAL_SPLITS);
-    }
+  static SortedSet<Text> initialSplits(Random random) {
+    int splitRange = MAX_INITIAL_SPLITS - MIN_INITIAL_SPLITS + 1;
+    int splitCount = MIN_INITIAL_SPLITS + random.nextInt(splitRange);
     TreeSet<Text> splits = new TreeSet<>();
     BigInteger denominator = BigInteger.valueOf((long) splitCount + 1);
     for (int i = 1; i <= splitCount; i++) {
@@ -194,7 +193,7 @@ final class ManagerStressRows {
     return candidates.get(random.nextInt(candidates.size()));
   }
 
-  private static Text row(BigInteger value) {
+  static Text row(BigInteger value) {
     String hex = value.toString(16);
     return new Text("0".repeat(16 - hex.length()) + hex);
   }

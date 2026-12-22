@@ -40,6 +40,7 @@ import org.apache.accumulo.core.client.admin.TabletInformation;
 import org.apache.accumulo.core.client.rfile.RFile;
 import org.apache.accumulo.core.client.rfile.RFileWriter;
 import org.apache.accumulo.core.data.Key;
+import org.apache.accumulo.core.data.LoadPlan;
 import org.apache.accumulo.core.data.RowRange;
 import org.apache.accumulo.core.data.Value;
 import org.apache.hadoop.conf.Configuration;
@@ -349,9 +350,11 @@ final class ManagerStressWorker {
         FSDataOutputStream out = fileSystem.create(stagedFile, false)) {
       IOUtils.copyBytes(in, out, new Configuration(), false);
     }
+    LoadPlan plan = LoadPlan.builder()
+        .loadFileTo("one-entry.rf", LoadPlan.RangeType.TABLE, (Text) null, (Text) null).build();
     submission.markSubmitted();
-    client.tableOperations().importDirectory(importDir.toString()).to(tableName).tableTime(true)
-        .useFilesInPlace(true).load();
+    client.tableOperations().importDirectory(importDir.toString()).to(tableName).plan(plan)
+        .tableTime(true).useFilesInPlace(true).load();
     log.debug("Worker {} bulk imported data into table {}", options.workerId, tableName);
   }
 
